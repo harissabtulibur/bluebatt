@@ -175,16 +175,24 @@ export const PhoneSimulator: React.FC = () => {
 
       const fullLabel = mods.length > 0 ? `${mods.join(' + ')} + ${keyLabel}` : keyLabel;
       setKeyboardMinimized(false);
-      setLastCombo(fullLabel);
 
       if (e.key === 'Backspace' && mods.length === 0) {
-        setKeyHistory((prev) => prev.slice(0, -1));
-      } else if (e.key === ' ' && !e.ctrlKey && !e.altKey && !e.metaKey) {
-        setKeyHistory((prev) => (prev + ' ').slice(-30));
-      } else if (e.key === 'Enter' && !e.ctrlKey && !e.altKey && !e.metaKey) {
-        setKeyHistory((prev) => (prev + ' ↵ ').slice(-30));
+        setKeyHistory((prev) => {
+          const next = prev.slice(0, -1);
+          setLastCombo(next || 'Backspace');
+          return next;
+        });
+      } else if ((e.key === ' ' || e.key === 'Enter' || e.key === 'Tab') && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        setKeyHistory('');
+        setLastCombo(e.key === ' ' ? 'Space' : e.key);
       } else if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
-        setKeyHistory((prev) => (prev + e.key).slice(-30));
+        setKeyHistory((prev) => {
+          const next = (prev + e.key).slice(-30);
+          setLastCombo(mods.length > 0 ? fullLabel : next);
+          return next;
+        });
+      } else {
+        setLastCombo(fullLabel);
       }
     };
 
@@ -209,11 +217,23 @@ export const PhoneSimulator: React.FC = () => {
 
   const triggerTestKey = (label: string, append?: string, isBackspace?: boolean) => {
     setKeyboardMinimized(false);
-    setLastCombo(label);
     if (isBackspace) {
-      setKeyHistory((prev) => prev.slice(0, -1));
+      setKeyHistory((prev) => {
+        const next = prev.slice(0, -1);
+        setLastCombo(next || 'Backspace');
+        return next;
+      });
+    } else if (label === 'Space' || label === 'Enter') {
+      setKeyHistory('');
+      setLastCombo(label);
     } else if (append !== undefined) {
-      setKeyHistory((prev) => (prev + append).slice(-30));
+      setKeyHistory((prev) => {
+        const next = (prev + append).slice(-30);
+        setLastCombo(label.includes('+') ? label : next);
+        return next;
+      });
+    } else {
+      setLastCombo(label);
     }
   };
 

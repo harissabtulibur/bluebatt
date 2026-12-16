@@ -18,8 +18,12 @@ import android.content.IntentFilter
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.view.InputDevice
+import java.io.File
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
+import kotlin.math.roundToInt
 
 enum class DeviceCategory {
     HEADSET,
@@ -51,6 +55,8 @@ class BluetoothBatteryHelper(
     private val batteryCache = ConcurrentHashMap<String, Int>()
     private val sourceCache = ConcurrentHashMap<String, String>()
     private val activeGattConnections = ConcurrentHashMap<String, BluetoothGatt>()
+    private val lastGattAttemptMs = ConcurrentHashMap<String, Long>()
+    private val pendingNotifyChars = ConcurrentHashMap<String, ConcurrentLinkedQueue<BluetoothGattCharacteristic>>()
 
     private var headsetProxy: BluetoothProfile? = null
     private var hidHostProxy: BluetoothProfile? = null
@@ -187,8 +193,20 @@ class BluetoothBatteryHelper(
             emptyList()
         }
 
+        val inputBatteries = readExternalInputDeviceBatteries()
+
         bonded.forEach { device ->
-            // 1. Try system / HFP cached getBatteryLevel()
+            val category = classifyDevice(device)
+            val deviceName = device.name ?: ""
+
+            // 1. Official Android 12+ InputDevice BatteryState (for BT Keyboards, Mice, Gamepads)
+            val inputMatch = findMatchingInputBattery(deviceName, category, inputBatteries)
+            if (inputMatch != null && inputMatch.battery in 0..100) {
+                batteryCache[device.address] = inputMatch.battery
+                sourceCache[device.address] = "HID Input"
+            }
+
+            // 2. System / HFP / HOGP cached getBatteryLevel()
             val sysLevel = readSystemBatteryLevel(device)
             if (sysLevel in 0..100) {
                 batteryCache[device.address] = sysLevel
@@ -197,9 +215,20 @@ class BluetoothBatteryHelper(
                 }
             }
 
-            // 2. Query BLE Battery Service (0x180F / 0x2A19) if device is connected or supports LE
-            val connected = isDeviceConnected(device)
-            if (connected) {
+            // 3. Linux kernel HID power_supply sysfs fallback
+            if (!batteryCache.containsKey(device.address)) {
+                val sysfsLevel = readSysfsHidBattery(device.address)
+                if (sysfsLevel in 0..100) {
+                    batteryCache[device.address] = sysfsLevel
+                    sourceCache[device.address] = "HID Sysfs"
+                }
+            }
+
+            // 4. Query BLE Battery Service (0x180F / 0x2A19) for connected or HID peripheral devices
+            val connected = isDeviceConnected(device, inputBatteries)
+            val shouldProbeBle = connected || category == DeviceCategory.KEYBOARD ||
+                category == DeviceCategory.MOUSE || category == DeviceCategory.GAMEPAD
+            if (shouldProbeBle) {
                 queryBleBatteryService(device)
             }
         }
@@ -216,9 +245,11 @@ class BluetoothBatteryHelper(
             emptyList()
         }
 
+        val inputBatteries = readExternalInputDeviceBatteries()
+
         val uiModels = bonded.map { device ->
             val category = classifyDevice(device)
-            val connected = isDeviceConnected(device)
+            val connected = isDeviceConnected(device, inputBatteries)
             val battery = batteryCache[device.address] ?: readSystemBatteryLevel(device)
             val source = sourceCache[device.address] ?: "-"
 
@@ -242,20 +273,134 @@ class BluetoothBatteryHelper(
         }
     }
 
+    private data class InputDeviceBatteryInfo(
+        val name: String,
+        val isKeyboard: Boolean,
+        val isMouse: Boolean,
+        val isGamepad: Boolean,
+        val battery: Int // -1 if unavailable
+    )
+
+    private fun readExternalInputDeviceBatteries(): List<InputDeviceBatteryInfo> {
+        val result = mutableListOf<InputDeviceBatteryInfo>()
+        try {
+            val ids = InputDevice.getDeviceIds()
+            for (id in ids) {
+                val dev = InputDevice.getDevice(id) ?: continue
+                if (dev.isVirtual) continue
+                val isExternal = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    dev.isExternal
+                } else {
+                    !dev.isVirtual
+                }
+                if (!isExternal) continue
+
+                val sources = dev.sources
+                val isKeyboard = (sources and InputDevice.SOURCE_KEYBOARD) == InputDevice.SOURCE_KEYBOARD
+                val isMouse = (sources and InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE
+                val isGamepad = (sources and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
+                    (sources and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
+
+                var batteryPct = -1
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val state = dev.batteryState
+                    if (state.isPresent && !state.capacity.isNaN() && state.capacity >= 0f) {
+                        batteryPct = (state.capacity * 100f).roundToInt().coerceIn(0, 100)
+                    }
+                }
+
+                result.add(
+                    InputDeviceBatteryInfo(
+                        name = dev.name ?: "",
+                        isKeyboard = isKeyboard,
+                        isMouse = isMouse,
+                        isGamepad = isGamepad,
+                        battery = batteryPct
+                    )
+                )
+            }
+        } catch (_: Exception) {
+        }
+        return result
+    }
+
+    private fun findMatchingInputBattery(
+        btName: String,
+        category: DeviceCategory,
+        inputs: List<InputDeviceBatteryInfo>
+    ): InputDeviceBatteryInfo? {
+        if (inputs.isEmpty()) return null
+        val normalizedBt = btName.trim().lowercase()
+        // Exact or substring name match first
+        val nameMatch = inputs.firstOrNull { info ->
+            val n = info.name.trim().lowercase()
+            n.isNotEmpty() && normalizedBt.isNotEmpty() &&
+                (n == normalizedBt || n.contains(normalizedBt) || normalizedBt.contains(n))
+        }
+        if (nameMatch != null) return nameMatch
+
+        // Fallback if only one external keyboard/mouse/gamepad is active with battery data
+        val categoryMatches = inputs.filter { info ->
+            when (category) {
+                DeviceCategory.KEYBOARD -> info.isKeyboard
+                DeviceCategory.MOUSE -> info.isMouse
+                DeviceCategory.GAMEPAD -> info.isGamepad
+                else -> false
+            }
+        }
+        return if (categoryMatches.size == 1) categoryMatches.first() else null
+    }
+
+    private fun readSysfsHidBattery(address: String): Int {
+        return try {
+            val cleanMac = address.lowercase()
+            val noColonMac = cleanMac.replace(":", "")
+            val powerSupplyDir = File("/sys/class/power_supply")
+            val entries = powerSupplyDir.listFiles() ?: return -1
+            for (dir in entries) {
+                val dirName = dir.name.lowercase()
+                if (dirName.contains(cleanMac) || dirName.contains(noColonMac)) {
+                    val capFile = File(dir, "capacity")
+                    if (capFile.exists() && capFile.canRead()) {
+                        val value = capFile.readText().trim().toIntOrNull()
+                        if (value != null && value in 0..100) {
+                            return value
+                        }
+                    }
+                }
+            }
+            -1
+        } catch (_: Throwable) {
+            -1
+        }
+    }
+
     @SuppressLint("MissingPermission")
     private fun queryBleBatteryService(device: BluetoothDevice) {
         val existingGatt = activeGattConnections[device.address]
         if (existingGatt != null) {
-            val batteryService = existingGatt.getService(BATTERY_SERVICE_UUID)
-            val batteryChar = batteryService?.getCharacteristic(BATTERY_LEVEL_CHAR_UUID)
+            val batteryChar = existingGatt.services
+                .filter { it.uuid == BATTERY_SERVICE_UUID }
+                .mapNotNull { it.getCharacteristic(BATTERY_LEVEL_CHAR_UUID) }
+                .firstOrNull()
             if (batteryChar != null) {
                 existingGatt.readCharacteristic(batteryChar)
                 return
             }
         }
 
-        if (device.type == BluetoothDevice.DEVICE_TYPE_CLASSIC) {
+        // Throttle new connectGatt attempts so offline devices aren't spammed every 10s
+        val now = System.currentTimeMillis()
+        val lastAttempt = lastGattAttemptMs[device.address] ?: 0L
+        if (now - lastAttempt < 12_000L) {
             return
+        }
+        lastGattAttemptMs[device.address] = now
+
+        val transport = when (device.type) {
+            BluetoothDevice.DEVICE_TYPE_LE,
+            BluetoothDevice.DEVICE_TYPE_DUAL -> BluetoothDevice.TRANSPORT_LE
+            else -> BluetoothDevice.TRANSPORT_AUTO
         }
 
         try {
@@ -269,33 +414,26 @@ class BluetoothBatteryHelper(
                             gatt.discoverServices()
                         } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                             activeGattConnections.remove(device.address)
+                            pendingNotifyChars.remove(device.address)
                             gatt.close()
                         }
                     }
 
                     override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
                         if (status != BluetoothGatt.GATT_SUCCESS) return
-                        val service = gatt.getService(BATTERY_SERVICE_UUID) ?: return
-                        val char = service.getCharacteristic(BATTERY_LEVEL_CHAR_UUID) ?: return
 
-                        gatt.readCharacteristic(char)
+                        val batteryChars = gatt.services
+                            .filter { it.uuid == BATTERY_SERVICE_UUID }
+                            .mapNotNull { it.getCharacteristic(BATTERY_LEVEL_CHAR_UUID) }
 
-                        // Subscribe to realtime battery notifications if supported
-                        val props = char.properties
-                        if ((props and BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0) {
-                            gatt.setCharacteristicNotification(char, true)
-                            val descriptor = char.getDescriptor(CCCD_UUID)
-                            if (descriptor != null) {
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                    gatt.writeDescriptor(descriptor, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
-                                } else {
-                                    @Suppress("DEPRECATION")
-                                    descriptor.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
-                                    @Suppress("DEPRECATION")
-                                    gatt.writeDescriptor(descriptor)
-                                }
-                            }
-                        }
+                        if (batteryChars.isEmpty()) return
+
+                        val queue = ConcurrentLinkedQueue<BluetoothGattCharacteristic>()
+                        queue.addAll(batteryChars)
+                        pendingNotifyChars[device.address] = queue
+
+                        // Read first characteristic first (Android BLE does not allow concurrent GATT ops)
+                        gatt.readCharacteristic(batteryChars.first())
                     }
 
                     @Deprecated("Deprecated in Java")
@@ -307,15 +445,9 @@ class BluetoothBatteryHelper(
                         if (status == BluetoothGatt.GATT_SUCCESS && characteristic.uuid == BATTERY_LEVEL_CHAR_UUID) {
                             @Suppress("DEPRECATION")
                             val data = characteristic.value
-                            if (data != null && data.isNotEmpty()) {
-                                val level = data[0].toInt() and 0xFF
-                                if (level in 0..100) {
-                                    batteryCache[device.address] = level
-                                    sourceCache[device.address] = "BLE 0x180F"
-                                    emitCurrentList()
-                                }
-                            }
+                            handleBatteryBytes(device.address, data, "BLE 0x180F")
                         }
+                        enableNextBatteryNotification(gatt, device.address)
                     }
 
                     override fun onCharacteristicRead(
@@ -324,17 +456,18 @@ class BluetoothBatteryHelper(
                         value: ByteArray,
                         status: Int
                     ) {
-                        if (status == BluetoothGatt.GATT_SUCCESS &&
-                            characteristic.uuid == BATTERY_LEVEL_CHAR_UUID &&
-                            value.isNotEmpty()
-                        ) {
-                            val level = value[0].toInt() and 0xFF
-                            if (level in 0..100) {
-                                batteryCache[device.address] = level
-                                sourceCache[device.address] = "BLE 0x180F"
-                                emitCurrentList()
-                            }
+                        if (status == BluetoothGatt.GATT_SUCCESS && characteristic.uuid == BATTERY_LEVEL_CHAR_UUID) {
+                            handleBatteryBytes(device.address, value, "BLE 0x180F")
                         }
+                        enableNextBatteryNotification(gatt, device.address)
+                    }
+
+                    override fun onDescriptorWrite(
+                        gatt: BluetoothGatt,
+                        descriptor: BluetoothGattDescriptor,
+                        status: Int
+                    ) {
+                        enableNextBatteryNotification(gatt, device.address)
                     }
 
                     @Deprecated("Deprecated in Java")
@@ -345,14 +478,7 @@ class BluetoothBatteryHelper(
                         if (characteristic.uuid == BATTERY_LEVEL_CHAR_UUID) {
                             @Suppress("DEPRECATION")
                             val data = characteristic.value
-                            if (data != null && data.isNotEmpty()) {
-                                val level = data[0].toInt() and 0xFF
-                                if (level in 0..100) {
-                                    batteryCache[device.address] = level
-                                    sourceCache[device.address] = "BLE Notify"
-                                    emitCurrentList()
-                                }
-                            }
+                            handleBatteryBytes(device.address, data, "BLE Notify")
                         }
                     }
 
@@ -361,20 +487,53 @@ class BluetoothBatteryHelper(
                         characteristic: BluetoothGattCharacteristic,
                         value: ByteArray
                     ) {
-                        if (characteristic.uuid == BATTERY_LEVEL_CHAR_UUID && value.isNotEmpty()) {
-                            val level = value[0].toInt() and 0xFF
-                            if (level in 0..100) {
-                                batteryCache[device.address] = level
-                                sourceCache[device.address] = "BLE Notify"
-                                emitCurrentList()
-                            }
+                        if (characteristic.uuid == BATTERY_LEVEL_CHAR_UUID) {
+                            handleBatteryBytes(device.address, value, "BLE Notify")
                         }
                     }
                 },
-                BluetoothDevice.TRANSPORT_LE
+                transport
             )
         } catch (_: SecurityException) {
         } catch (_: Exception) {
+        }
+    }
+
+    private fun handleBatteryBytes(address: String, value: ByteArray?, sourceLabel: String) {
+        if (value == null || value.isEmpty()) return
+        val level = value[0].toInt() and 0xFF
+        if (level in 0..100) {
+            batteryCache[address] = level
+            sourceCache[address] = sourceLabel
+            emitCurrentList()
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun enableNextBatteryNotification(gatt: BluetoothGatt, address: String) {
+        val queue = pendingNotifyChars[address] ?: return
+        val char = queue.poll() ?: return
+
+        val props = char.properties
+        if ((props and BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0) {
+            gatt.setCharacteristicNotification(char, true)
+            val descriptor = char.getDescriptor(CCCD_UUID)
+            if (descriptor != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    gatt.writeDescriptor(descriptor, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+                } else {
+                    @Suppress("DEPRECATION")
+                    descriptor.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                    @Suppress("DEPRECATION")
+                    gatt.writeDescriptor(descriptor)
+                }
+                return
+            }
+        }
+
+        // If this characteristic had no notify descriptor, proceed to next if any
+        if (queue.isNotEmpty()) {
+            enableNextBatteryNotification(gatt, address)
         }
     }
 
@@ -388,7 +547,10 @@ class BluetoothBatteryHelper(
     }
 
     @SuppressLint("MissingPermission")
-    private fun isDeviceConnected(device: BluetoothDevice): Boolean {
+    private fun isDeviceConnected(
+        device: BluetoothDevice,
+        inputBatteries: List<InputDeviceBatteryInfo> = emptyList()
+    ): Boolean {
         try {
             val method = device.javaClass.getMethod("isConnected")
             val result = method.invoke(device) as? Boolean
@@ -406,13 +568,29 @@ class BluetoothBatteryHelper(
         } catch (_: SecurityException) {
             false
         }
+        val inHidDevice = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                hidDeviceProxy?.connectedDevices?.any { it.address == device.address } == true
+            } else {
+                false
+            }
+        } catch (_: SecurityException) {
+            false
+        }
         val inGatt = try {
             bluetoothManager?.getConnectedDevices(BluetoothProfile.GATT)
                 ?.any { it.address == device.address } == true
         } catch (_: SecurityException) {
             false
         }
-        return inHeadset || inHidHost || inGatt
+        val inActiveGatt = activeGattConnections.containsKey(device.address)
+        val inInput = findMatchingInputBattery(
+            device.name ?: "",
+            classifyDevice(device),
+            inputBatteries
+        ) != null
+
+        return inHeadset || inHidHost || inHidDevice || inGatt || inActiveGatt || inInput
     }
 
     @SuppressLint("MissingPermission")
@@ -433,16 +611,31 @@ class BluetoothBatteryHelper(
             major == BluetoothClass.Device.Major.PERIPHERAL -> {
                 val peripheralSub = deviceClass and 0x05C0
                 when {
-                    peripheralSub == 0x0540 || nameLower.contains("keyboard") || nameLower.contains("keychron") -> DeviceCategory.KEYBOARD
+                    peripheralSub == 0x0540 ||
+                        nameLower.contains("keyboard") ||
+                        nameLower.contains("kbd") ||
+                        nameLower.contains("keychron") -> DeviceCategory.KEYBOARD
                     peripheralSub == 0x0580 || nameLower.contains("mouse") -> DeviceCategory.MOUSE
-                    deviceClass == 0x0508 || nameLower.contains("gamepad") || nameLower.contains("controller") || nameLower.contains("xbox") || nameLower.contains("dualshock") -> DeviceCategory.GAMEPAD
+                    deviceClass == 0x0508 ||
+                        nameLower.contains("gamepad") ||
+                        nameLower.contains("controller") ||
+                        nameLower.contains("xbox") ||
+                        nameLower.contains("dualshock") -> DeviceCategory.GAMEPAD
                     else -> DeviceCategory.KEYBOARD
                 }
             }
-            nameLower.contains("keyboard") || nameLower.contains("kbd") -> DeviceCategory.KEYBOARD
+            nameLower.contains("keyboard") ||
+                nameLower.contains("kbd") ||
+                nameLower.contains("keychron") ||
+                nameLower.contains("ajazz") ||
+                nameLower.contains("akko") -> DeviceCategory.KEYBOARD
             nameLower.contains("mouse") -> DeviceCategory.MOUSE
             nameLower.contains("gamepad") || nameLower.contains("controller") -> DeviceCategory.GAMEPAD
-            nameLower.contains("buds") || nameLower.contains("pod") || nameLower.contains("tws") || nameLower.contains("head") || nameLower.contains("speaker") -> DeviceCategory.HEADSET
+            nameLower.contains("buds") ||
+                nameLower.contains("pod") ||
+                nameLower.contains("tws") ||
+                nameLower.contains("head") ||
+                nameLower.contains("speaker") -> DeviceCategory.HEADSET
             else -> DeviceCategory.OTHER
         }
     }
@@ -450,7 +643,6 @@ class BluetoothBatteryHelper(
     private fun parseHfpVendorBattery(args: Array<*>?): Int {
         if (args == null || args.size < 2) return -1
         return try {
-            // Apple / standard AT+IPHONEACCEV format: count, key1, val1, ... (key 1 = battery 0..9 -> (val+1)*10)
             val count = (args[0] as? Int) ?: return -1
             var i = 1
             var parsed = 0
@@ -478,6 +670,7 @@ class BluetoothBatteryHelper(
             }
         }
         activeGattConnections.clear()
+        pendingNotifyChars.clear()
     }
 
     private fun broadcastBatterySummary(devices: List<BluetoothDeviceUiModel>) {

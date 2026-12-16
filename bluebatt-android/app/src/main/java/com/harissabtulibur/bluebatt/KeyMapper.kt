@@ -6,6 +6,7 @@ data class MappedKeyResult(
     val displayLabel: String,
     val appendChar: String?,
     val isBackspace: Boolean = false,
+    val isWordBoundary: Boolean = false,
     val isPureModifier: Boolean = false,
     val isCombo: Boolean = false
 )
@@ -31,6 +32,7 @@ object KeyMapper {
 
         val keyLabel = mapKeyCodeLabel(keyCode, event)
         val hasModifier = modifiers.isNotEmpty()
+        val hasNonShiftModifier = event.isCtrlPressed || event.isAltPressed || event.isMetaPressed
 
         val displayLabel = if (hasModifier) {
             (modifiers + keyLabel).joinToString(" + ")
@@ -39,12 +41,15 @@ object KeyMapper {
         }
 
         val isBackspace = keyCode == KeyEvent.KEYCODE_DEL && !hasModifier
+        val isWordBoundary = !hasNonShiftModifier && (
+            keyCode == KeyEvent.KEYCODE_SPACE ||
+                keyCode == KeyEvent.KEYCODE_ENTER ||
+                keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER ||
+                keyCode == KeyEvent.KEYCODE_TAB
+            )
+
         val appendChar: String? = when {
-            isBackspace -> null
-            event.isCtrlPressed || event.isAltPressed || event.isMetaPressed -> null
-            keyCode == KeyEvent.KEYCODE_SPACE -> " "
-            keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER -> "\n"
-            keyCode == KeyEvent.KEYCODE_TAB -> "\t"
+            isBackspace || isWordBoundary || hasNonShiftModifier -> null
             keyCode in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z -> {
                 val letter = ('a' + (keyCode - KeyEvent.KEYCODE_A))
                 if (event.isShiftPressed) letter.uppercaseChar().toString() else letter.toString()
@@ -62,7 +67,7 @@ object KeyMapper {
             }
             else -> {
                 val unicode = event.unicodeChar
-                if (unicode > 0 && !Character.isISOControl(unicode)) {
+                if (unicode > 0 && !Character.isISOControl(unicode) && unicode != ' '.code) {
                     unicode.toChar().toString()
                 } else {
                     null
@@ -74,8 +79,9 @@ object KeyMapper {
             displayLabel = displayLabel,
             appendChar = appendChar,
             isBackspace = isBackspace,
+            isWordBoundary = isWordBoundary,
             isPureModifier = false,
-            isCombo = hasModifier || appendChar == null || keyCode == KeyEvent.KEYCODE_SPACE || keyCode == KeyEvent.KEYCODE_ENTER
+            isCombo = hasModifier || appendChar == null
         )
     }
 
@@ -104,7 +110,6 @@ object KeyMapper {
 
     private fun mapKeyCodeLabel(keyCode: Int, event: KeyEvent): String {
         return when (keyCode) {
-            // A-Z
             in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z -> {
                 val ch = ('A' + (keyCode - KeyEvent.KEYCODE_A))
                 if (event.isShiftPressed || event.isCtrlPressed || event.isAltPressed || event.isMetaPressed) {
@@ -113,15 +118,12 @@ object KeyMapper {
                     ch.lowercaseChar().toString()
                 }
             }
-            // 0-9
             in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> {
                 ('0' + (keyCode - KeyEvent.KEYCODE_0)).toString()
             }
-            // Numpad 0-9
             in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9 -> {
                 "Num" + ('0' + (keyCode - KeyEvent.KEYCODE_NUMPAD_0))
             }
-            // F1-F12
             KeyEvent.KEYCODE_F1 -> "F1"
             KeyEvent.KEYCODE_F2 -> "F2"
             KeyEvent.KEYCODE_F3 -> "F3"
@@ -134,12 +136,10 @@ object KeyMapper {
             KeyEvent.KEYCODE_F10 -> "F10"
             KeyEvent.KEYCODE_F11 -> "F11"
             KeyEvent.KEYCODE_F12 -> "F12"
-            // Arrows
             KeyEvent.KEYCODE_DPAD_LEFT -> "←"
             KeyEvent.KEYCODE_DPAD_RIGHT -> "→"
             KeyEvent.KEYCODE_DPAD_UP -> "↑"
             KeyEvent.KEYCODE_DPAD_DOWN -> "↓"
-            // Special keys
             KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> "Enter"
             KeyEvent.KEYCODE_SPACE -> "Space"
             KeyEvent.KEYCODE_DEL -> "Backspace"
@@ -152,7 +152,6 @@ object KeyMapper {
             KeyEvent.KEYCODE_PAGE_DOWN -> "Page Down"
             KeyEvent.KEYCODE_INSERT -> "Insert"
             KeyEvent.KEYCODE_SYSRQ -> "PrintScreen"
-            // Punctuation
             KeyEvent.KEYCODE_COMMA -> ","
             KeyEvent.KEYCODE_PERIOD -> "."
             KeyEvent.KEYCODE_MINUS -> "-"
@@ -176,52 +175,55 @@ object KeyMapper {
     }
 }
 
+/**
+ * Per-word buffer: clears automatically on Space / Enter / Tab so only the active word is shown.
+ */
 class KeystrokeBuffer(private val maxLength: Int = 30) {
-    private val builder = StringBuilder()
+    private val currentWord = StringBuilder()
     var lastDisplayLabel: String = ""
         private set
 
     fun push(mapped: MappedKeyResult): Pair<String, String> {
         if (mapped.isPureModifier) {
             lastDisplayLabel = mapped.displayLabel
-            return lastDisplayLabel to builder.toString()
+            return lastDisplayLabel to currentWord.toString()
         }
 
         lastDisplayLabel = mapped.displayLabel
 
         when {
+            mapped.isWordBoundary -> {
+                // Space / Enter / Tab: clear previous word so next keystroke starts a fresh word
+                currentWord.clear()
+            }
             mapped.isBackspace -> {
-                if (builder.isNotEmpty()) {
-                    builder.deleteCharAt(builder.length - 1)
+                if (currentWord.isNotEmpty()) {
+                    currentWord.deleteCharAt(currentWord.length - 1)
                 }
             }
             mapped.appendChar != null -> {
-                val token = when (mapped.appendChar) {
-                    "\n" -> " ↵ "
-                    "\t" -> " "
-                    else -> mapped.appendChar
-                }
-                builder.append(token)
-            }
-            else -> {
-                val comboToken = "[${mapped.displayLabel}]"
-                if (builder.isNotEmpty() && !builder.endsWith(" ")) {
-                    builder.append(" ")
-                }
-                builder.append(comboToken)
+                currentWord.append(mapped.appendChar)
             }
         }
 
-        if (builder.length > maxLength) {
-            val overflow = builder.length - maxLength
-            builder.delete(0, overflow)
+        if (currentWord.length > maxLength) {
+            val overflow = currentWord.length - maxLength
+            currentWord.delete(0, overflow)
         }
 
-        return lastDisplayLabel to builder.toString()
+        val primaryDisplay = when {
+            mapped.isWordBoundary -> mapped.displayLabel
+            mapped.isCombo && mapped.appendChar == null -> mapped.displayLabel
+            mapped.displayLabel.contains(" + ") -> mapped.displayLabel
+            currentWord.isNotEmpty() -> currentWord.toString()
+            else -> mapped.displayLabel
+        }
+
+        return primaryDisplay to currentWord.toString()
     }
 
     fun clear() {
-        builder.clear()
+        currentWord.clear()
         lastDisplayLabel = ""
     }
 }

@@ -93,9 +93,13 @@ class FloatingKeyboardService : Service(), KeystrokeListener {
             expandBubble()
         }
 
-        val (lastLabel, historyText) = keyBuffer.push(mapped)
-        tvKeyCombo?.text = lastLabel.ifEmpty { "⌨️ Siap" }
-        tvKeyHistory?.text = historyText.ifEmpty { "..." }
+        val (primaryText, activeWord) = keyBuffer.push(mapped)
+        tvKeyCombo?.text = primaryText.ifEmpty { "⌨️ Siap" }
+        tvKeyHistory?.text = when {
+            mapped.isWordBoundary -> "Kata baru..."
+            activeWord.isNotEmpty() -> "Kata: $activeWord"
+            else -> mapped.displayLabel
+        }
         resetAutoHideTimer()
     }
 
@@ -180,10 +184,9 @@ class FloatingKeyboardService : Service(), KeystrokeListener {
                         if (isMinimized) {
                             expandBubble()
                         } else {
-                            // Tap clears buffer if user taps while active
                             keyBuffer.clear()
                             tvKeyCombo?.text = "⌨️ Siap"
-                            tvKeyHistory?.text = "Ketik tombol keyboard..."
+                            tvKeyHistory?.text = "Kata baru..."
                         }
                     }
                     resetAutoHideTimer()
