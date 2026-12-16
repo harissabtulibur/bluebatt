@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - master
   workflow_dispatch:
 
 permissions:
@@ -24,12 +25,25 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
+      - name: Detect Android project directory
+        id: project
+        run: |
+          if [ -f "app/build.gradle" ]; then
+            echo "dir=." >> "$GITHUB_OUTPUT"
+          elif [ -f "bluebatt-android/app/build.gradle" ]; then
+            echo "dir=bluebatt-android" >> "$GITHUB_OUTPUT"
+          else
+            echo "Error: app/build.gradle tidak ditemukan!"
+            exit 1
+          fi
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
 
       - name: Ensure Gradle Wrapper JAR exists
+        working-directory: ${{ steps.project.outputs.dir }}
         run: |
           if [ ! -f gradle/wrapper/gradle-wrapper.jar ]; then
             gradle wrapper --gradle-version 8.7
@@ -37,15 +51,17 @@ jobs:
           chmod +x gradlew
 
       - name: Build Debug APK with Auto Versioning
+        working-directory: ${{ steps.project.outputs.dir }}
         env:
           GITHUB_RUN_NUMBER: ${{ github.run_number }}
         run: ./gradlew assembleDebug
 
       - name: Rename APK to BlueBatt-v1.0.${{ github.run_number }}.apk
+        working-directory: ${{ steps.project.outputs.dir }}
         run: |
           VERSION_NAME="1.0.${{ github.run_number }}"
-          mkdir -p release-output
-          cp app/build/outputs/apk/debug/app-debug.apk "release-output/BlueBatt-v${VERSION_NAME}.apk"
+          mkdir -p "${{ github.workspace }}/release-output"
+          cp app/build/outputs/apk/debug/app-debug.apk "${{ github.workspace }}/release-output/BlueBatt-v${VERSION_NAME}.apk"
           echo "VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
 
       - name: Upload APK Artifact
