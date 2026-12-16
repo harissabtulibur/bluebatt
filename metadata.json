@@ -1,0 +1,6 @@
+{
+  "name": "BlueBatt",
+  "description": "Aplikasi Android Kotlin untuk memantau baterai perangkat Bluetooth dan mengetes keyboard Bluetooth secara floating.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">BlueBatt</string>
+    <string name="accessibility_service_label">BlueBatt Keyboard Capture</string>
+    <string name="accessibility_service_description">Menangkap keystroke keyboard Bluetooth secara realtime untuk ditampilkan di jendela Floating Keyboard BlueBatt.</string>
+</resources>

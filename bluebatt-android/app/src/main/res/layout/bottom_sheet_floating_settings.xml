@@ -1,0 +1,318 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.core.widget.NestedScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@color/bluebatt_surface">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="20dp">
+
+        <View
+            android:layout_width="40dp"
+            android:layout_height="4dp"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginBottom="14dp"
+            android:background="@color/bluebatt_border" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Pengaturan Floating"
+            android:textColor="@color/bluebatt_text_primary"
+            android:textSize="20sp"
+            android:textStyle="bold" />
+
+        <!-- 1. Transparansi / Opacity -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Transparansi / Opacity"
+                android:textColor="@color/bluebatt_text_primary"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvOpacityValue"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="90%"
+                android:textColor="@color/bluebatt_primary"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <SeekBar
+            android:id="@+id/seekOpacity"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:max="80"
+            android:progress="70" />
+
+        <!-- 2. Ukuran Floating -->
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:text="Ukuran Floating"
+            android:textColor="@color/bluebatt_text_primary"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <RadioGroup
+            android:id="@+id/rgFloatingSize"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:orientation="horizontal">
+
+            <RadioButton
+                android:id="@+id/rbSizeSmall"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Kecil (S)" />
+
+            <RadioButton
+                android:id="@+id/rbSizeMedium"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Sedang (M)" />
+
+            <RadioButton
+                android:id="@+id/rbSizeLarge"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Besar (L)" />
+        </RadioGroup>
+
+        <!-- 3 & 4. Draggable & Kunci Posisi -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Draggable (Bisa Digeser)"
+                android:textColor="@color/bluebatt_text_primary"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/switchDraggable"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/tvLockPositionNote"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Kunci Posisi aktif: bubble terkunci di posisi terakhir."
+            android:textColor="@color/bluebatt_text_muted"
+            android:textSize="12sp"
+            android:visibility="gone" />
+
+        <!-- 5. Auto-Sembunyi -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Auto-Sembunyi (Jadi Titik Kecil)"
+                android:textColor="@color/bluebatt_text_primary"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/switchAutoHide"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/layoutAutoHideDelay"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Waktu Auto-Sembunyi"
+                    android:textColor="@color/bluebatt_text_secondary"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:id="@+id/tvAutoHideDelayValue"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="5 detik"
+                    android:textColor="@color/bluebatt_primary"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <SeekBar
+                android:id="@+id/seekAutoHideDelay"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:max="7"
+                android:progress="2" />
+        </LinearLayout>
+
+        <!-- 6. Posisi Awal -->
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:text="Posisi Awal"
+            android:textColor="@color/bluebatt_text_primary"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <RadioGroup
+            android:id="@+id/rgInitialPosition"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:orientation="vertical">
+
+            <RadioButton
+                android:id="@+id/rbPosTopLeft"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Kiri Atas" />
+
+            <RadioButton
+                android:id="@+id/rbPosTopRight"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Kanan Atas" />
+
+            <RadioButton
+                android:id="@+id/rbPosBottomLeft"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Kiri Bawah" />
+
+            <RadioButton
+                android:id="@+id/rbPosBottomRight"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Kanan Bawah" />
+        </RadioGroup>
+
+        <!-- 7. Tampilkan di Lock Screen -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Tampilkan di Lock Screen"
+                android:textColor="@color/bluebatt_text_primary"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/switchLockScreen"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content" />
+        </LinearLayout>
+
+        <!-- 8. Warna Background Floating -->
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:text="Warna Background Floating"
+            android:textColor="@color/bluebatt_text_primary"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <RadioGroup
+            android:id="@+id/rgBgColor"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:orientation="vertical">
+
+            <RadioButton
+                android:id="@+id/rbColorBlack"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Hitam" />
+
+            <RadioButton
+                android:id="@+id/rbColorWhite"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Putih" />
+
+            <RadioButton
+                android:id="@+id/rbColorBlue"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Biru" />
+
+            <RadioButton
+                android:id="@+id/rbColorTransparent"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Transparan" />
+        </RadioGroup>
+
+        <!-- 9. Reset ke Default -->
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnResetFloatingDefaults"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginTop="18dp"
+            android:layout_marginBottom="10dp"
+            android:text="Reset ke Default"
+            android:textAllCaps="false"
+            android:textColor="@color/bluebatt_danger"
+            app:cornerRadius="12dp"
+            app:strokeColor="@color/bluebatt_danger" />
+
+    </LinearLayout>
+</androidx.core.widget.NestedScrollView>
